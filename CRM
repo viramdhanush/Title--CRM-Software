@@ -1,0 +1,242 @@
+@Entity
+@Table(name="users")
+public class User {
+
+    @Id
+    @GeneratedValue(strategy = GenerationType.IDENTITY)
+    private Long id;
+
+    private String fullName;
+
+    @Column(unique = true)
+    private String email;
+
+    private String password;
+
+    @Enumerated(EnumType.STRING)
+    private Role role;
+
+    private LocalDateTime createdAt = LocalDateTime.now();
+}
+@Entity
+public class Customer {
+
+    @Id
+    @GeneratedValue(strategy = GenerationType.IDENTITY)
+    private Long id;
+
+    private String name;
+    private String email;
+    private String phone;
+    private String company;
+    private String address;
+    private String notes;
+
+    @ManyToOne
+    private User assignedSalesRep;
+}
+@Entity
+public class Lead {
+
+    @Id
+    @GeneratedValue(strategy = GenerationType.IDENTITY)
+    private Long id;
+
+    private String name;
+    private String contactInfo;
+    private String source;
+
+    @Enumerated(EnumType.STRING)
+    private LeadStatus status;
+
+    @ManyToOne
+    private User assignedSalesRep;
+}
+public enum LeadStatus {
+    NEW, CONTACTED, CONVERTED, LOST
+}
+@Entity
+public class Task {
+
+    @Id
+    @GeneratedValue(strategy = GenerationType.IDENTITY)
+    private Long id;
+
+    private String title;
+    private String description;
+    private LocalDate dueDate;
+    private String priority;
+    private String status;
+
+    @ManyToOne
+    private User assignedTo;
+}
+@Entity
+public class Sale {
+
+    @Id
+    @GeneratedValue(strategy = GenerationType.IDENTITY)
+    private Long id;
+
+    private Double amount;
+    private String status;
+    private LocalDate date;
+
+    @ManyToOne
+    private Customer customer;
+
+    @ManyToOne
+    private User assignedSalesRep;
+}
+public interface UserRepository extends JpaRepository<User, Long> {
+    Optional<User> findByEmail(String email);
+}
+public interface CustomerRepository extends JpaRepository<Customer, Long> {}
+public interface LeadRepository extends JpaRepository<Lead, Long> {}
+public interface TaskRepository extends JpaRepository<Task, Long> {}
+public interface SaleRepository extends JpaRepository<Sale, Long> {}
+@Component
+public class JwtUtil {
+
+    private final String SECRET = "crm_secret";
+
+    public String generateToken(String email) {
+        return Jwts.builder()
+                .setSubject(email)
+                .setIssuedAt(new Date())
+                .setExpiration(new Date(System.currentTimeMillis() + 86400000))
+                .signWith(SignatureAlgorithm.HS256, SECRET)
+                .compact();
+    }
+}
+@RestController
+@RequestMapping("/api")
+public class AuthController {
+
+    @Autowired UserRepository userRepo;
+    @Autowired JwtUtil jwt;
+    @Autowired PasswordEncoder encoder;
+
+    @PostMapping("/register")
+    public User register(@RequestBody User user) {
+        user.setPassword(encoder.encode(user.getPassword()));
+        return userRepo.save(user);
+    }
+
+    @PostMapping("/login")
+    public Map<String,String> login(@RequestBody Map<String,String> data) {
+        User user = userRepo.findByEmail(data.get("email")).orElseThrow();
+        if(!encoder.matches(data.get("password"), user.getPassword()))
+            throw new RuntimeException("Invalid Login");
+
+        return Map.of("token", jwt.generateToken(user.getEmail()));
+    }
+}
+@RestController
+@RequestMapping("/api")
+public class CRMController {
+
+    @Autowired CustomerRepository customerRepo;
+    @Autowired LeadRepository leadRepo;
+    @Autowired TaskRepository taskRepo;
+    @Autowired SaleRepository saleRepo;
+
+    @GetMapping("/customers")
+    public List<Customer> getCustomers() {
+        return customerRepo.findAll();
+    }
+
+    @PostMapping("/customers")
+    public Customer addCustomer(@RequestBody Customer c) {
+        return customerRepo.save(c);
+    }
+
+    @PostMapping("/leads")
+    public Lead addLead(@RequestBody Lead l) {
+        return leadRepo.save(l);
+    }
+
+    @PostMapping("/tasks")
+    public Task addTask(@RequestBody Task t) {
+        return taskRepo.save(t);
+    }
+
+    @PostMapping("/sales")
+    public Sale addSale(@RequestBody Sale s) {
+        return saleRepo.save(s);
+    }
+}
+@EnableWebSecurity
+public class SecurityConfig {
+
+    @Bean
+    PasswordEncoder passwordEncoder() {
+        return new BCryptPasswordEncoder();
+    }
+
+    @Bean
+    SecurityFilterChain filterChain(HttpSecurity http) throws Exception {
+        http.csrf().disable()
+            .authorizeHttpRequests()
+            .requestMatchers("/api/login","/api/register","/swagger-ui/**").permitAll()
+            .anyRequest().authenticated()
+            .and().httpBasic();
+        return http.build();
+    }
+}
+spring.datasource.url=jdbc:mysql://localhost:3306/crm_db
+spring.datasource.username=root
+spring.datasource.password=pass
+
+spring.jpa.hibernate.ddl-auto=update
+spring.jpa.show-sql=true
+import axios from "axios";
+
+const API = axios.create({ baseURL: "http://localhost:8080/api" });
+
+API.interceptors.request.use(req => {
+  const token = localStorage.getItem("token");
+  if(token) req.headers.Authorization = `Bearer ${token}`;
+  return req;
+});
+
+export default API;
+import API from "./api";
+import { useState } from "react";
+
+function Login() {
+  const [email,setEmail]=useState("");
+  const [password,setPassword]=useState("");
+
+  const login=async()=>{
+    const res=await API.post("/login",{email,password});
+    localStorage.setItem("token",res.data.token);
+    alert("Logged In");
+  };
+
+  return (
+    <>
+      <input onChange={e=>setEmail(e.target.value)} />
+      <input type="password" onChange={e=>setPassword(e.target.value)} />
+      <button onClick={login}>Login</button>
+    </>
+  );
+}
+export default Login;
+import API from "./api";
+import { useEffect, useState } from "react";
+
+function Dashboard() {
+  const [customers,setCustomers]=useState([]);
+
+  useEffect(()=>{
+    API.get("/customers").then(res=>setCustomers(res.data));
+  },[]);
+
+  return (
+    <ul>
+      {customers.map(c=><li key={c.id}>{c.name}</li>)}
+    </ul>
+  );
+}
+export default Dashboard;
